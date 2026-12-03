@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.get('email', '').lower() in ['elkarafigod@gmail.com']; }
+
+    // Student list: anyone using the app can check an ID; only the administrator changes it.
+    match /roster/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    // Booking: QR visitors can see free slots, book one, and see or cancel only their own bookings.
+    match /slots/{id} {
+      allow read, create: if signedIn();
+      allow update: if isAdmin() || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked']));
+      allow delete: if isAdmin();
+    }
+    match /appts/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Everything else (patients, queue, stock, counseling, dental, audit): administrator only.
+    match /{document=**} { allow read, write: if isAdmin(); }
+  }
+}

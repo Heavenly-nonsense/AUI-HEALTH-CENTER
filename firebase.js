@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, OAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInAnonymously, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot, query, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const C = window.HC_CONFIG || {};
@@ -7,14 +7,15 @@ if (C.firebase && C.firebase.apiKey) {
   const app = initializeApp(C.firebase);
   const auth = getAuth(app);
   const fs = getFirestore(app);
-  const provider = new OAuthProvider("microsoft.com");
-  provider.setCustomParameters({ tenant: C.microsoftTenant || "organizations", prompt: "select_account" });
+  const google = new GoogleAuthProvider();
+  google.setCustomParameters({ prompt: "select_account" });
   const row = s => ({ k: s.id, ...s.data() });
   window.FB = {
-    signIn: async () => {
-      try { await signInWithPopup(auth, provider); }
+    signInAnon: () => signInAnonymously(auth),
+    signInGoogle: async () => {
+      try { await signInWithPopup(auth, google); }
       catch (e) {
-        if (["auth/popup-blocked", "auth/cancelled-popup-request", "auth/operation-not-supported-in-this-environment"].includes(e.code)) await signInWithRedirect(auth, provider);
+        if (["auth/popup-blocked", "auth/cancelled-popup-request", "auth/operation-not-supported-in-this-environment"].includes(e.code)) await signInWithRedirect(auth, google);
         else throw e;
       }
     },

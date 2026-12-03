@@ -108,37 +108,28 @@ function watchFor(key){if(!FBX)return;unsubAll();LOADNOTE='';
  if(medical){['patients','queue','stock','slots','appts','dental','avail'].forEach(W);return}
  if(key==='headc'){['couns','slots','appts','avail'].forEach(W);return}
  if(key==='counselor'){['slots','appts','avail'].forEach(W);UNSUB.push(FBX.watchWhere('couns','assigned',S.u.name,docs=>{H.couns(docs);softRender()},werr));return}
- W('slots');UNSUB.push(FBX.watchWhere('appts','uid',ME_UID,docs=>{H.appts(docs);softRender()},werr));
- UNSUB.push(FBX.watchDoc('patients/'+MY_PID,d=>{if(d)P[MY_PID]=normP(d);softRender()},werr))}
+ W('slots');UNSUB.push(FBX.watchWhere('appts','uid',ME_UID,docs=>{H.appts(docs);softRender()},werr))}
 const QRURL=()=>location.origin+location.pathname+'#book';
 const qrSvg=()=>{try{const q=window.qrcode(0,'M');q.addData(QRURL());q.make();const n=q.getModuleCount(),B=4;let d='';for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))d+=`M${c+B} ${r+B}h1v1h-1z`;
  return `<svg class="qr" viewBox="0 0 ${n+2*B} ${n+2*B}" role="img" aria-label="QR code that opens the booking page" shape-rendering="crispEdges"><rect width="${n+2*B}" height="${n+2*B}" fill="#fff"/><path d="${d}" fill="#0e2a22"/></svg>`}catch(e){return `<div class="hint" style="padding:12px">Booking link: ${esc(QRURL())}</div>`}};
 const myA=()=>APPTS.filter(a=>S.u&&a.pid===S.u.id);
 const first=n=>String(n||'').split(' ')[0];
 const withAdmin=tabs=>IS_ADMIN?[...tabs,['admin','Admin']]:tabs;
-const patientUser=pid=>{const pt=pat(pid);return {name:pt.name,role:pt.status||'Student',email:ME_EMAIL,id:pid,key:'student',home:'home',tabs:withAdmin(USERS.student.tabs),note:'',real:true}};
-const enterPatient=async pid=>{MY_PID=pid;if(FBX&&!P[pid]){try{const d=await FBX.get('patients/'+pid);if(d)P[pid]=normP(d)}catch(e){}}
- S.u=patientUser(pid);S.av=null;watchFor('student');const to=S.intent==='book'?'book':'home';S.intent=null;go(to)};
-const enterStaff=(key,name)=>{const base=USERS[key];S.u={...base,key,name:name||base.name,email:ME_EMAIL,tabs:withAdmin(base.tabs),real:true};S.av=null;watchFor(key);go(base.home)};
-async function claimAndLink(id,kind){
- await FBX.tx(async t=>{const c=await t.get('claims/'+id);if(c&&c.uid!==ME_UID)throw{msg:'This ID is already linked to another login. Ask the Health Center to check it.'};
-  t.set('claims/'+id,{uid:ME_UID});t.set('accounts/'+ME_UID,{pid:id,kind,email:ME_EMAIL})}).catch(e=>{if(e&&e.msg)throw e;fail(e)})}
+const lsGet=()=>{try{const v=JSON.parse(localStorage.getItem('hc_me')||'null');return v&&v.id?v:null}catch(e){return null}};
+const lsSet=v=>{try{if(v)localStorage.setItem('hc_me',JSON.stringify(v));else localStorage.removeItem('hc_me')}catch(e){}};
+const patientUser=(pid,name,status)=>({name,role:status||'Student',email:'',id:pid,key:'student',home:'home',tabs:USERS.student.tabs,note:'',real:true,anon:true});
+const enterPatient=(pid,name,status)=>{MY_PID=pid;lsSet({id:pid,name,status});S.u=patientUser(pid,name,status);S.av=null;watchFor('student');const to=S.intent==='book'?'book':'home';S.intent=null;go(to)};
 async function onSignedIn(u){
- unsubAll();Object.keys(P).forEach(k=>delete P[k]);APPTS=[];
- if(!u){S.u=null;MY_PID=null;ME_UID=null;IS_ADMIN=false;MODE='live';go('login');return}
- const em=(u.email||'').toLowerCase();const dom=(CFG.allowedEmailDomain||'').toLowerCase();
- if(dom&&!em.endsWith('@'+dom)){LOGINMSG='Please sign in with your AUI account (@'+dom+').';await FBX.signOut();return}
- ME_UID=u.uid;ME_EMAIL=em;ME_NAME=u.displayName||em;IS_ADMIN=(CFG.adminEmails||[]).map(x=>x.toLowerCase()).includes(em);LOGINMSG='';MODE='live';
- let acc=null,staff=null;try{acc=await FBX.get('accounts/'+u.uid)}catch(e){}try{staff=await FBX.get('staff/'+em)}catch(e){}
- if(acc)MY_PID=acc.pid;
- if(IS_ADMIN){go('chooseRole');return}
- if(staff&&USERS[staff.role]){enterStaff(staff.role,staff.name);return}
- if(acc){enterPatient(acc.pid);return}
- go('signup',{kind:'Student'})}
+ unsubAll();Object.keys(P).forEach(k=>delete P[k]);APPTS=[];IS_ADMIN=false;S.u=null;
+ if(!u){FBX.signInAnon().catch(()=>{LOGINMSG='The booking service could not be reached. Check your connection and reload.';MODE='local';render()});return}
+ ME_UID=u.uid;MODE='live';
+ if(u.isAnonymous){ME_EMAIL='';const me=lsGet();if(me){enterPatient(me.id,me.name,me.status);return}go('login');return}
+ const em=(u.email||'').toLowerCase();ME_EMAIL=em;ME_NAME=u.displayName||em;IS_ADMIN=(CFG.adminEmails||[]).map(x=>x.toLowerCase()).includes(em);
+ if(!IS_ADMIN){LOGINMSG='This account has no staff access.';await FBX.signOut();return}
+ LOGINMSG='';go('chooseRole')}
 function connect(){
  if(!LIVE){MODE='local';render();return}
- const start=()=>{if(!window.FB){MODE='local';LOGINMSG='The sign-in service could not be reached. Check your connection and reload.';render();return}FBX=window.FB;FBX.onUser(u=>{onSignedIn(u).catch(()=>{})});
-  window.addEventListener('fb-error',e=>{LOGINMSG='Microsoft sign-in did not complete: '+((e.detail&&e.detail.code)||'unknown error')+'.';render()})};
+ const start=()=>{if(!window.FB){MODE='local';LOGINMSG='The booking service could not be reached. Check your connection and reload.';render();return}FBX=window.FB;FBX.onUser(u=>{onSignedIn(u).catch(()=>{})})};
  if(window.FB_READY)start();else window.addEventListener('fb-ready',start,{once:true})}
 async function loadSeed(SD){SD=SD||window.HC_SEED;if(!SD){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{try{const t=await i.files[0].text();const d=JSON.parse(t);if(!d.roster||!d.patients)throw 0;loadSeed(d)}catch(e){toast('That file is not the starting data file.')}};i.click();return}
  const items=[];Object.entries(SD).forEach(([c,docs])=>Object.entries(docs).forEach(([id,d])=>{if(c==='patients'&&P[id])return;items.push([c+'/'+id,d])}));
@@ -153,36 +144,30 @@ const logo=`<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><
 /* ---------- views ---------- */
 const V={};
 V.login=()=>`<div class="login"><section class="side"><div class="brand">${logo} AUI Health Center <span class="tag">Prototype</span></div>
-<div><h1>Intake, records and appointments in one place</h1><p style="margin-top:14px">Replaces the paper slip, the logbook and booking by email. Each role signs in with the AUI Microsoft account and lands on its own home base.</p></div>
-<div class="qrbox">${qrSvg()}<div><b>Book from your phone</b><span style="font-size:13px">Scan to book the dentist or counseling. Sign in with Microsoft and the booking page opens.</span></div></div></section>
-<section class="main">${S.intent==='book'?'<p class="okbox" style="margin-bottom:14px"><b>Booking link opened.</b> Sign in and the booking page opens next.</p>':''}${LOGINMSG?`<p class="warn" style="margin-bottom:14px">${esc(LOGINMSG)}</p>`:''}<h2 style="font-size:26px">Sign in to the Health Center</h2><p class="hint" style="margin:8px 0 18px">${LIVE?'Use your AUI Microsoft account. Microsoft asks for your password and your Authenticator approval, as on every AUI digital tool.':'Demo mode: pick a role below.'}</p>
-${LIVE?`<button class="btn primary ms" data-act="msLogin" ${BUSY?'disabled':''}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect width="8" height="8" fill="#f25022"/><rect x="10" width="8" height="8" fill="#7fba00"/><rect y="10" width="8" height="8" fill="#00a4ef"/><rect x="10" y="10" width="8" height="8" fill="#ffb900"/></svg>${BUSY?'Opening Microsoft sign-in…':'Sign in with Microsoft'}</button>
-<p class="hint" style="margin-top:10px">Students and faculty: the first time, link your login to your university ID. After that, signing in takes you straight to your page. Health Center staff accounts are set up by the Health Center.</p>`:`<div class="roles">${Object.entries(USERS).map(([k,u])=>`<button data-act="pick" data-r="${k}"><b>${esc(u.role)}</b><small>${esc(u.name)} · ${esc(u.note)}</small></button>`).join('')}</div>`}
-<details class="notice"><summary>Privacy notice (Law 09-08)</summary><p>The AUI Health Center processes your identity, visits, allergies and appointments to provide care and to manage the service. Medical, dental and counseling records are kept separately, and each provider sees only what their role allows. Processing is subject to CNDP authorization. You can ask the Health Center to access or correct your data.</p></details><p class="hint" style="margin-top:22px">Student project prototype for an information systems course at Al Akhawayn University. Not an official AUI service.</p></section></div>`;
-V.mfa=()=>`<div class="wrap" style="max-width:520px;padding-block:60px"><div class="card mfa"><div class="brand" style="justify-content:center;color:var(--ink)">AUI Microsoft sign-in</div>
-<p style="margin-top:18px">Signing in as <b>${S.p.r==='self'?'your AUI account':esc(USERS[S.p.r].email)}</b></p><p class="hint">Open Microsoft Authenticator on your phone and enter this number to approve.</p>
-<div class="n">47</div><div class="spin" aria-hidden="true"></div><p class="hint">Waiting for approval…</p>
-<div class="actions" style="justify-content:center"><button class="btn primary" data-act="approve">Simulate approval</button><button class="btn" data-act="out">Cancel</button></div>
-<p class="hint" style="margin-top:14px">${S.p.r==='nurse'?'Shared tablet: "Stay signed in" is off, and the session ends after 10 minutes without activity.':'The Health Center never sees or stores your password.'}</p></div></div>`;
+<div><h1>Intake, records and appointments in one place</h1><p style="margin-top:14px">Replaces the paper slip, the logbook and booking by email. Students and faculty book the dentist or counseling from their phone in three steps.</p></div>
+<div class="qrbox">${qrSvg()}<div><b>Book from your phone</b><span style="font-size:13px">Scan to book the dentist or counseling. No sign-in needed.</span></div></div></section>
+<section class="main">${S.intent==='book'?'<p class="okbox" style="margin-bottom:14px"><b>Booking link opened.</b> Tell us who you are and the booking page opens next.</p>':''}${LOGINMSG?`<p class="warn" style="margin-bottom:14px">${esc(LOGINMSG)}</p>`:''}
+${LIVE?`<h2 style="font-size:26px">Book the dentist or counseling</h2><p class="hint" style="margin:8px 0 18px">No sign-in needed. Tell us who you are, pick a time and confirm. Your phone remembers you for next time.</p>
+<div class="opts"><button class="opt" data-act="who" data-v="Student" ${MODE==='loading'?'disabled':''}><b>I'm a student</b><small>Checked against the AUI student list</small></button><button class="opt" data-act="who" data-v="Faculty or staff" ${MODE==='loading'?'disabled':''}><b>I'm faculty or staff</b><small>Type your university ID and name</small></button></div>
+${MODE==='loading'?'<p class="hint" style="margin-top:10px">Connecting…</p>':''}`:`<h2 style="font-size:26px">Demo accounts</h2><p class="hint" style="margin:8px 0 18px">Pick a role to see its home base.</p><div class="roles">${Object.entries(USERS).map(([k,u])=>`<button data-act="pick" data-r="${k}"><b>${esc(u.role)}</b><small>${esc(u.name)} · ${esc(u.note)}</small></button>`).join('')}</div>`}
+<details class="notice"><summary>Privacy notice (Law 09-08)</summary><p>The AUI Health Center processes your identity, visits, allergies and appointments to provide care and to manage the service. Medical, dental and counseling records are kept separately, and each provider sees only what their role allows. Processing is subject to CNDP authorization. You can ask the Health Center to access or correct your data.</p></details><p class="hint" style="margin-top:22px">Student project prototype for an information systems course at Al Akhawayn University. Not an official AUI service.${LIVE?' <button data-act="staffLogin" style="background:none;border:0;color:inherit;text-decoration:underline;padding:0;font:inherit;cursor:pointer">Staff sign-in</button>':''}</p></section></div>`;
 V.signup=()=>{const p=S.p;const k=p.kind||'Student';const e=p.err;
- return `<div class="wrap" style="max-width:640px;padding-block:48px"><div class="card"><h2 style="font-size:24px">Create your Health Center login</h2><p class="hint" style="margin:6px 0 14px">Done once. Your login is tied to your account, so next time you go straight to your page.</p>
+ return `<div class="wrap" style="max-width:640px;padding-block:48px"><div class="card"><h2 style="font-size:24px">Who is booking?</h2><p class="hint" style="margin:6px 0 14px">No sign-in needed. Your phone remembers you for next time.</p>
 <div class="seg" role="group" aria-label="I am">${['Student','Faculty or staff'].map(x=>`<button data-act="suKind" data-v="${x}" aria-pressed="${k===x}">${x}</button>`).join('')}</div>
 <label class="f" for="suid">University ID</label><input class="in" id="suid" inputmode="numeric" autocomplete="off" value="${esc(p.id||'')}" placeholder="e.g. 115575" style="font-size:20px;letter-spacing:.05em">
-${k==='Student'?(p.found?`<div class="okbox" style="margin-top:14px"><b style="font-size:17px">${esc(p.found.name)}</b><div class="hint">Student · ID ${esc(p.found.id)}</div></div><div class="actions"><button class="btn" data-act="suReset">Not me</button><button class="btn primary" data-act="suCreate">Yes, create my login</button></div>`:`<div class="actions"><button class="btn" data-act="out">Cancel</button><button class="btn primary" data-act="suFind">Find my record</button></div>`)
-:`<label class="f" for="suname">Full name</label><input class="in" id="suname" value="${esc(p.name||'')}"><label class="f" for="sustat">Status</label><select class="in" id="sustat">${['Faculty','Staff'].map(x=>`<option ${p.stat===x?'selected':''}>${x}</option>`).join('')}</select><div class="actions"><button class="btn" data-act="out">Cancel</button><button class="btn primary" data-act="suFac">Create my login</button></div>`}
-${e?`<p class="err" style="margin-top:10px">${esc(e)}</p>`:''}<p class="private">Students are checked against the AUI student list. Your ID is linked to your account only.</p></div></div>`};
+${k==='Student'?(p.found?`<div class="okbox" style="margin-top:14px"><b style="font-size:17px">${esc(p.found.name)}</b><div class="hint">Student · ID ${esc(p.found.id)}</div></div><div class="actions"><button class="btn" data-act="suReset">Not me</button><button class="btn primary" data-act="suCreate">Yes, continue</button></div>`:`<div class="actions"><button class="btn" data-act="toLanding">Back</button><button class="btn primary" data-act="suFind">Continue</button></div>`)
+:`<label class="f" for="suname">Full name</label><input class="in" id="suname" value="${esc(p.name||'')}"><label class="f" for="sustat">Status</label><select class="in" id="sustat">${['Faculty','Staff'].map(x=>`<option ${p.stat===x?'selected':''}>${x}</option>`).join('')}</select><div class="actions"><button class="btn" data-act="toLanding">Back</button><button class="btn primary" data-act="suFac">Continue</button></div>`}
+${e?`<p class="err" style="margin-top:10px">${esc(e)}</p>`:''}<p class="private">Students are checked against the AUI student list. You can only see and cancel the bookings made from this phone.</p></div></div>`};
 V.qr=()=>`<div class="titlerow"><div><h1>Booking QR code</h1><p>Print it for the front desk, residences and notice boards.</p></div></div>
 <div class="card poster"><div style="display:flex;justify-content:center">${qrSvg()}</div><div><h2 style="font-size:28px">Book the dentist or counseling from your phone</h2>
-<ol style="font-size:16px;line-height:1.7;padding-left:20px;margin:14px 0"><li>Scan the code with your phone camera.</li><li>Sign in with your AUI Microsoft account; the first time, link your university ID.</li><li>Pick dentist or counseling, take the earliest time, confirm.</li></ol>
+<ol style="font-size:16px;line-height:1.7;padding-left:20px;margin:14px 0"><li>Scan the code with your phone camera.</li><li>Choose Student or Faculty and type your university ID. No sign-in needed.</li><li>Pick dentist or counseling, take the earliest time, confirm.</li></ol>
 <p class="hint">Physician visits stay walk-in: no booking needed. Faculty and staff can book too.</p><div class="actions" style="justify-content:flex-start"><button class="btn primary" data-act="dlPoster">Download poster (PNG)</button></div><p class="private">The code opens ${esc(QRURL())}</p></div></div>`;
 V.chooseRole=()=>`<div class="wrap" style="max-width:760px;padding-block:48px"><div class="card"><h2 style="font-size:24px">Signed in as ${esc(ME_NAME)}</h2><p class="hint" style="margin:6px 0 14px">${esc(ME_EMAIL)} · administrator. Open a view:</p>
-<div class="roles">${['nurse','physician','director','counselor','headc','dentist'].map(k=>`<button data-act="asRole" data-r="${k}"><b>${esc(USERS[k].role)}</b><small>${esc(USERS[k].note)}</small></button>`).join('')}<button data-act="asRole" data-r="me"><b>My patient page</b><small>${MY_PID?'ID '+esc(MY_PID):'Link your university ID first'}</small></button><button data-act="asRole" data-r="admin"><b>Admin</b><small>Starting data and staff accounts</small></button></div>
+<div class="roles">${['nurse','physician','director','counselor','headc','dentist'].map(k=>`<button data-act="asRole" data-r="${k}"><b>${esc(USERS[k].role)}</b><small>${esc(USERS[k].note)}</small></button>`).join('')}<button data-act="asRole" data-r="student"><b>Patient portal</b><small>Demo patient, as a student sees it</small></button><button data-act="asRole" data-r="admin"><b>Admin</b><small>Starting data and booking QR code</small></button></div>
 <div class="actions"><button class="btn" data-act="out">Sign out</button></div></div></div>`;
-V.admin=()=>`<div class="titlerow"><div><h1>Administration</h1><p>Starting data and staff access</p></div></div>
-<div class="grid2"><div class="card"><h2>Starting data</h2><p class="hint" style="margin:6px 0 12px">Choose the starting data file (hc-starting-data.json). It loads the student list, demo patients, medicine stock, appointment slots and counseling cases. Run it once, after the first deployment. Running it again restores the demo slots, queue and cases, and never overwrites a patient record or a login.</p><button class="btn primary" data-act="loadSeed" ${BUSY?'disabled':''}>${BUSY?'Loading…':'Choose file and load'}</button><p class="private">${Object.keys(P).length} patient records loaded.</p></div>
-<div class="card"><h2>Staff accounts</h2><p class="hint" style="margin:6px 0 4px">Staff sign in with their own AUI Microsoft account; their email decides their role.</p>
-<label class="f" for="stEmail">AUI email</label><input class="in" id="stEmail" placeholder="name@aui.ma" autocomplete="off"><label class="f" for="stName">Name as shown in the app</label><input class="in" id="stName"><label class="f" for="stRole">Role</label><select class="in" id="stRole">${['nurse','physician','director','counselor','headc','dentist'].map(k=>`<option value="${k}">${esc(USERS[k].role)}</option>`).join('')}</select><div class="actions"><button class="btn primary" data-act="addStaff">Give access</button></div>
-<ul class="list" style="margin-top:8px">${STAFF.map(x=>`<li class="row"><div><b>${esc(x.name)}</b><div class="hint">${esc(x.k)} · ${esc((USERS[x.role]||{}).role||x.role)}</div></div><span class="spacer"></span><button class="btn small danger" data-act="delStaff" data-e="${esc(x.k)}">Remove</button></li>`).join('')||'<li class="hint">No staff accounts yet.</li>'}</ul><p class="private">A counselor's name must match the name used for case assignments.</p></div></div>`;
+V.admin=()=>`<div class="titlerow"><div><h1>Administration</h1><p>Only you can open this page and the staff views.</p></div></div>
+<div style="max-width:720px"><div class="card"><h2>Starting data</h2><p class="hint" style="margin:6px 0 12px">Choose the starting data file (hc-starting-data.json). It loads the student list, demo patients, medicine stock, appointment slots and counseling cases. Run it once, after the first deployment. Running it again restores the demo slots, queue and cases, and never overwrites a patient record.</p><button class="btn primary" data-act="loadSeed" ${BUSY?'disabled':''}>${BUSY?'Loading…':'Choose file and load'}</button><p class="private">${Object.keys(P).length} patient records loaded.</p></div>
+</div>`;
 V.pickRole=()=>`<div class="wrap" style="max-width:620px;padding-block:60px"><div class="card"><h2>Which demo account?</h2><p class="hint">In the live system the role comes from the AUI account. For the prototype, pick one.</p><div class="roles">${Object.entries(USERS).map(([k,u])=>`<button data-act="pick" data-r="${k}"><b>${esc(u.role)}</b><small>${esc(u.name)}</small></button>`).join('')}</div><div class="actions"><button class="btn" data-act="out">Back</button></div></div></div>`;
 
 /* nurse */
@@ -308,7 +293,7 @@ V.dvisit=()=>{const a=dItems().find(x=>x.src===S.p.src&&x.k===S.p.k)||{id:'',tim
 /* profile */
 V.profile=()=>{const k=S.u.key;if(!S.av)S.av=clone(AVL[k]||AV0[k]||{});const hrs=['09:00','10:00','11:00','14:00','15:00','16:00'];const dd=['Mon','Tue','Wed','Thu','Fri'];const n=Object.values(S.av).flat().length;
  return `<div class="titlerow"><div><h1>Profile and availability</h1><p>Only ticked slots are offered to students (FR-11, AT-11).</p></div></div>
-<div class="grid2"><div class="card"><h2>Profile</h2><dl class="kv" style="margin-top:10px"><dt>Name</dt><dd>${esc(S.u.name)}</dd><dt>Role</dt><dd>${esc(S.u.role)}</dd><dt>Email</dt><dd>${esc(S.u.email)}</dd></dl><p class="private">Read-only: comes from the AUI Microsoft account.</p><label class="f" for="slen">Session length</label><select class="in" id="slen"><option>30 minutes</option><option ${k!=='dentist'?'selected':''}>50 minutes</option></select></div>
+<div class="grid2"><div class="card"><h2>Profile</h2><dl class="kv" style="margin-top:10px"><dt>Name</dt><dd>${esc(S.u.name)}</dd><dt>Role</dt><dd>${esc(S.u.role)}</dd><dt>Email</dt><dd>${esc(S.u.email)}</dd></dl><p class="private">Read-only: set by the Health Center.</p><label class="f" for="slen">Session length</label><select class="in" id="slen"><option>30 minutes</option><option ${k!=='dentist'?'selected':''}>50 minutes</option></select></div>
 <div class="card"><h2>Weekly availability</h2><p class="hint" style="margin:4px 0 12px">${k==='dentist'?'On campus Tuesday and Thursday.':'Tick the hours you take appointments.'} ${n} slots a week.</p><div class="avail"><span></span>${dd.map(x=>`<div>${x}</div>`).join('')}${hrs.map(h=>`<div style="text-align:left">${h}</div>${dd.map(x=>`<button aria-label="${x} ${h}" data-act="av" data-d="${x}" data-h="${h}" aria-pressed="${(S.av[x]||[]).includes(h)}"></button>`).join('')}`).join('')}</div><div class="actions"><button class="btn primary" data-act="saveAv">Save availability</button></div></div></div>`};
 
 /* ---------- shell ---------- */
@@ -316,7 +301,7 @@ const render=()=>{const app=$('#app');document.body.classList.toggle('patient',S
  if(!S.u){app.innerHTML=(V[S.view]||V.login)();return}
  const u=S.u;const cur=u.tabs.find(t=>t[0]===S.view)?S.view:({intake:'lookup',register:'lookup',visit:'queue',referral:'queue',booked:'book',cstudent:'caseload',dvisit:'dental'})[S.view];
  app.innerHTML=`<header class="top"><div class="wrap"><div class="brand">${logo} AUI Health Center <span class="tag">Prototype</span></div><nav class="tabs" aria-label="Main">${u.tabs.map(t=>`<button data-act="tab" data-v="${t[0]}" ${cur===t[0]?'aria-current="page"':''}>${t[1]}</button>`).join('')}</nav>
-<div class="who"><div class="avatar">${initials(u.name)}</div><span><b>${esc(u.name)}</b><small>${esc(u.role)}</small></span>${IS_ADMIN?'<button class="ghost sw" data-act="switchView">Switch view</button>':u.real?'':'<button class="ghost sw" data-act="out">Switch role</button>'}<button class="ghost" data-act="out">Sign out</button></div></div></header>
+<div class="who"><div class="avatar">${initials(u.name)}</div><span><b>${esc(u.name)}</b><small>${esc(u.role)}</small></span>${IS_ADMIN?'<button class="ghost sw" data-act="switchView">Switch view</button><button class="ghost" data-act="out">Sign out</button>':u.anon?'<button class="ghost" data-act="forget">Not you?</button>':'<button class="ghost sw" data-act="out">Switch role</button><button class="ghost" data-act="out">Sign out</button>'}</div></div></header>
 <main class="wrap">${LOADNOTE?`<p class="warn" style="margin-bottom:14px">${esc(LOADNOTE)}</p>`:''}${V[S.view]()}</main><nav class="bottombar" aria-label="Patient">${u.tabs.map(t=>`<button data-act="tab" data-v="${t[0]}" ${cur===t[0]?'aria-current="page"':''}>${t[1]}</button>`).join('')}</nav>`;
  if(S.view==='reports')drawTrend();
  const f=$('#idq');if(f&&S.view==='lookup'&&!S.p.res)f.focus({preventScroll:true});};
@@ -325,27 +310,26 @@ const render=()=>{const app=$('#app');document.body.classList.toggle('patient',S
 const logView=pid=>{if(FBX)FBX.add('audit',{by:ME_EMAIL,pid,what:'visit opened',at:Date.now()}).catch(()=>{})};
 const nextVisit=()=>{if(!QUEUE.length){go('queue');return}logView(QUEUE[0].id);go('visit',{q:QUEUE[0],d:{}})};
 const A={
- msLogin:()=>{LOGINMSG='';if(!FBX){go('pickRole');return}BUSY=true;render();FBX.signIn().catch(e=>{LOGINMSG=e&&e.code==='auth/popup-closed-by-user'?'Sign-in window closed before finishing.':'Microsoft sign-in did not complete ('+((e&&e.code)||'error')+').'}).finally(()=>{BUSY=false;render()})},
+ staffLogin:()=>{LOGINMSG='';FBX.signInGoogle().catch(e=>{if(e&&e.code!=='auth/popup-closed-by-user'){LOGINMSG='Staff sign-in did not complete ('+((e&&e.code)||'error')+').';render()}})},
+ who:e=>go('signup',{kind:e.dataset.v}),
+ toLanding:()=>go('login'),
+ forget:()=>{lsSet(null);unsubAll();APPTS=[];S.u=null;MY_PID=null;go('login')},
  pick:e=>{const k=e.dataset.r;S.u={...USERS[k],key:k};S.av=null;go(S.u.home);toast('Signed in as '+S.u.name)},
- out:()=>{if(FBX){FBX.signOut();return}S.u=null;go('login')},
+ out:()=>{if(FBX&&IS_ADMIN){FBX.signOut();return}if(FBX){A.forget();return}S.u=null;go('login')},
  switchView:()=>{unsubAll();S.u=null;go('chooseRole')},
- asRole:e=>{const r=e.dataset.r;if(r==='me'){if(MY_PID)enterPatient(MY_PID);else go('signup',{kind:'Student'});return}
+ asRole:e=>{const r=e.dataset.r;
   if(r==='admin'){S.u={name:ME_NAME,role:'Administrator',email:ME_EMAIL,key:'admin',home:'admin',tabs:[['admin','Admin'],['qr','Booking QR']],real:true};watchFor('admin');go('admin');return}
   const base=USERS[r];S.u={...base,key:r,tabs:withAdmin(base.tabs),real:true};S.av=null;watchFor(r);go(base.home)},
  suKind:e=>go('signup',{kind:e.dataset.v,id:($('#suid')||{}).value||''}),
  suReset:()=>go('signup',{kind:'Student'}),
  suFind:async()=>{const id=$('#suid').value.trim();if(!/^\d{4,8}$/.test(id)){go('signup',{kind:'Student',id,err:'Enter your university ID (numbers only).'});return}
   const r=await FBX.get('roster/'+id).catch(fail);if(!r){go('signup',{kind:'Student',id,err:'This ID is not on the student list. Faculty and staff: choose "Faculty or staff".'});return}
-  const c=await FBX.get('claims/'+id).catch(fail);if(c&&c.uid!==ME_UID){go('signup',{kind:'Student',id,err:'This ID is already linked to another login. Ask the Health Center to check it.'});return}
   go('signup',{kind:'Student',id,found:{id,name:r.name}})},
- suCreate:async()=>{const f=S.p.found;try{await claimAndLink(f.id,'Student')}catch(e){if(e&&e.msg)go('signup',{kind:'Student',id:f.id,err:e.msg});return}
-  const g=await FBX.get('patients/'+f.id).catch(()=>null);if(!g)await store.createPatient(f.id,{name:f.name,status:'Student',allergies:null,phys:[],dental:[]});toast('Login created');enterPatient(f.id)},
+ suCreate:()=>{const f=S.p.found;enterPatient(f.id,f.name,'Student')},
  suFac:async()=>{const id=$('#suid').value.trim(),name=$('#suname').value.trim(),stat=$('#sustat').value;const back=err=>go('signup',{kind:'Faculty or staff',id,name,stat,err});
   if(!/^\d{4,8}$/.test(id))return back('Enter your university ID (numbers only).');if(name.split(' ').filter(Boolean).length<2)return back('Enter your first and last name.');
   const r=await FBX.get('roster/'+id).catch(fail);if(r)return back('This ID is on the student list: choose "Student".');
-  try{await claimAndLink(id,stat)}catch(e){if(e&&e.msg)return back(e.msg);return}
-  const g=await FBX.get('patients/'+id).catch(()=>null);if(!g)await store.createPatient(id,{name,status:stat,allergies:null,phys:[],dental:[]});
-  toast('Login created');enterPatient(id)},
+  enterPatient(id,name,stat)},
  loadSeed:()=>loadSeed(),
  addStaff:async()=>{const em=$('#stEmail').value.trim().toLowerCase(),nm=$('#stName').value.trim(),role=$('#stRole').value;if(!/^[^@\s]+@[^@\s]+$/.test(em)||!nm){toast('Enter an email and a name.');return}
   await FBX.set('staff/'+em,{role,name:nm}).catch(fail);toast(`${nm} can now sign in as ${USERS[role].role}`);$('#stEmail').value='';$('#stName').value=''},
@@ -353,7 +337,7 @@ const A={
  dlPoster:()=>{try{const q=window.qrcode(0,'M');q.addData(QRURL());q.make();const n=q.getModuleCount(),S2=18,B=4,W=(n+2*B)*S2;const cv=document.createElement('canvas');cv.width=W+160;cv.height=W+420;const g=cv.getContext('2d');
   g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.fillStyle='#0e4a3b';g.fillRect(0,0,cv.width,230);g.fillStyle='#fff';g.font='bold 30px Inter, Arial';g.fillText('AUI Health Center',60,70);g.font='bold 44px Inter, Arial';g.fillText('Book the dentist or',60,135);g.fillText('counseling from your phone',60,190);
   g.fillStyle='#0e2a22';for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect(80+(c+B)*S2,260+(r+B)*S2,S2,S2);
-  g.fillStyle='#14211d';g.font='26px Inter, Arial';['1. Scan the code with your phone camera.','2. Sign in with your AUI Microsoft account.','3. Pick dentist or counseling, then confirm.'].forEach((t,i)=>g.fillText(t,60,W+320+i*40));
+  g.fillStyle='#14211d';g.font='26px Inter, Arial';['1. Scan the code with your phone camera.','2. Choose Student or Faculty, type your university ID.','3. Pick dentist or counseling, then confirm.'].forEach((t,i)=>g.fillText(t,60,W+320+i*40));
   const a=document.createElement('a');a.download='booking-qr-poster.png';a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove()}catch(e){toast('The QR code could not be drawn here.')}},
  tab:e=>go(e.dataset.v),
  home:()=>go(S.u.home),

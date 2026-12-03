@@ -2,7 +2,11 @@
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const TODAY='Tuesday 1 December 2026';
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const NOW=new Date();const TODAY=NOW.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(',','');
+const dayLabel=d=>WD[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()];
+const dayDate=l=>{const m=String(l||'').match(/(\d{1,2}) ([A-Z][a-z]{2})/);if(!m)return 0;let d=new Date(NOW.getFullYear(),MON.indexOf(m[2]),+m[1]);if(d-NOW>200*864e5)d.setFullYear(d.getFullYear()-1);if(NOW-d>200*864e5)d.setFullYear(d.getFullYear()+1);return d.getTime()};
+const isFuture=sl=>{const t=dayDate(sl.day);const d0=new Date(NOW.getFullYear(),NOW.getMonth(),NOW.getDate()).getTime();if(t>d0)return true;if(t<d0)return false;const hm=String(NOW.getHours()).padStart(2,'0')+':'+String(NOW.getMinutes()).padStart(2,'0');return sl.time>hm};
 let clock=9*60+14;
 const tick=()=>{clock+=3;return String(Math.floor(clock/60)).padStart(2,'0')+':'+String(clock%60).padStart(2,'0')};
 
@@ -48,6 +52,13 @@ let SLOTS=[];
 [['Thu 3 Dec',['09:00','09:30','10:30','11:00']],['Tue 8 Dec',['09:00','10:00','10:30','11:30']],['Thu 10 Dec',['09:30','10:00']]].forEach(([d,ts])=>ts.forEach(t=>SLOTS.push({svc:'Dentist',day:d,time:t,prov:'Dr. Rachid Saadi'})));
 [['Wed 2 Dec',[['14:00','Sara Bouzidi'],['15:00','Amal Rami']]],['Thu 3 Dec',[['10:00','Youssef Kettani'],['16:00','Mehdi Ouazzani']]],['Fri 4 Dec',[['09:00','Mehdi Ouazzani'],['11:00','Nadia Alaoui'],['14:00','Sara Bouzidi']]],['Mon 7 Dec',[['13:00','Amal Rami'],['15:00','Youssef Kettani']]]].forEach(([d,ts])=>ts.forEach(([t,p])=>SLOTS.push({svc:'Counseling',day:d,time:t,prov:p})));
 SLOTS.forEach((s,i)=>s.k='s'+i);
+let SLOT_KEYS=null,TOPPED=false;
+const WEEK={1:[['Counseling','13:00','Amal Rami'],['Counseling','15:00','Youssef Kettani']],2:[['Counseling','10:00','Nadia Alaoui'],['Counseling','14:00','Sara Bouzidi']],3:[['Counseling','14:00','Sara Bouzidi'],['Counseling','15:00','Amal Rami']],4:[['Counseling','10:00','Youssef Kettani'],['Counseling','16:00','Mehdi Ouazzani']],5:[['Counseling','09:00','Mehdi Ouazzani'],['Counseling','11:00','Nadia Alaoui'],['Counseling','14:00','Sara Bouzidi']]};
+['09:00','09:30','10:00','10:30','11:00','11:30'].forEach(t=>{WEEK[2].push(['Dentist',t,'Dr. Rachid Saadi']);WEEK[4].push(['Dentist',t,'Dr. Rachid Saadi'])});
+function rollingSlots(){const out=[];for(let i=0;i<15;i++){const d=new Date(NOW.getFullYear(),NOW.getMonth(),NOW.getDate()+i);const ymd=d.getFullYear()*1e4+(d.getMonth()+1)*100+d.getDate();(WEEK[d.getDay()]||[]).forEach(([svc,time,prov])=>out.push({k:'r'+ymd+'-'+time.replace(':','')+'-'+prov.replace(/[^A-Za-z]/g,'').slice(0,6),svc,day:dayLabel(d),time,prov,booked:false}))}return out}
+async function topUpSlots(){if(TOPPED)return;TOPPED=true;const want=rollingSlots();
+ if(!FBX){const have=new Set(SLOTS.map(x=>x.k));want.forEach(x=>{if(!have.has(x.k))SLOTS.push(x)});return}
+ const missing=want.filter(x=>!SLOT_KEYS.has(x.k));if(!missing.length)return;try{await FBX.batchSet(missing.map(x=>{const {k,...d}=x;return ['slots/'+k,d]}))}catch(e){}}
 let APPTS=[{k:'a1',pid:'98765',svc:'Counseling',day:'Thu 3 Dec',time:'14:00',prov:'Mehdi Ouazzani',note:'Follow-up'}];
 let DENTAL_TODAY=[{k:'d1',time:'09:00',id:'87412',reason:'Check-up after scaling',done:false},{k:'d2',time:'09:30',id:'98765',reason:'Sensitivity on the left side',done:false},{k:'d3',time:'10:30',id:'93518',reason:'',done:false}];
 const AV0={dentist:{Tue:['09:00','10:00','11:00'],Thu:['09:00','10:00','11:00']},counselor:{Mon:['10:00','15:00'],Thu:['14:00','16:00'],Fri:['09:00']},headc:{Tue:['10:00'],Fri:['11:00']}};
@@ -61,7 +72,7 @@ const AVL={};let STAFF=[];
 const clone=o=>JSON.parse(JSON.stringify(o));
 const slug=x=>x.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const hhmm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
-const sortA=()=>APPTS.sort((x,y)=>DAYS.indexOf(x.day)-DAYS.indexOf(y.day)||x.time.localeCompare(y.time));
+const sortA=()=>APPTS.sort((x,y)=>dayDate(x.day)-dayDate(y.day)||x.time.localeCompare(y.time));
 const pat=id=>P[id]||{name:'Unknown patient',status:'',allergies:[],phys:[],dental:[]};
 const normP=d=>({name:d.name,status:d.status,allergies:Array.isArray(d.allergies)?d.allergies:null,phys:d.phys||[],dental:d.dental||[]});
 const fail=e=>{toast(e&&e.code==='permission-denied'?'Not saved: your account does not have access to this.':e==='taken'?'That slot was just taken. Pick another time.':'Could not save. Check your connection and try again.');throw e};
@@ -92,7 +103,7 @@ const H={
  patients:docs=>{Object.keys(P).forEach(k=>delete P[k]);docs.forEach(d=>{P[d.k]=normP(d)})},
  queue:docs=>{intakesToday=docs.length;QUEUE=docs.filter(d=>d.status==='waiting').sort((a,b)=>a.seq-b.seq).map(d=>({...d,id:d.pid}))},
  stock:docs=>{Object.keys(STOCK).forEach(k=>delete STOCK[k]);docs.forEach(d=>{STOCK[d.name]=d.qty;REORDER[d.name]=d.reorder})},
- slots:docs=>{SLOTS=docs.filter(d=>!d.booked)},
+ slots:docs=>{SLOT_KEYS=new Set(docs.map(d=>d.k));SLOTS=docs.filter(d=>!d.booked);topUpSlots()},
  appts:docs=>{APPTS=docs;sortA()},
  couns:docs=>{Object.keys(COUNS).forEach(k=>delete COUNS[k]);docs.forEach(d=>{COUNS[d.k]={...d,notes:d.notes||[]}})},
  dental:docs=>{DENTAL_TODAY=docs.map(d=>({...d,id:d.pid})).sort((a,b)=>a.time.localeCompare(b.time))},
@@ -135,7 +146,7 @@ async function onSignedIn(u){
  unsubAll();Object.keys(P).forEach(k=>delete P[k]);APPTS=[];IS_ADMIN=false;S.u=null;
  if(!u){FBX.signInAnon().catch(()=>{LOGINMSG='The booking service could not be reached. Check your connection and reload.';MODE='local';render()});return}
  ME_UID=u.uid;MODE='live';
- if(u.isAnonymous){ME_EMAIL='';if(lsStaff()){const k=await FBX.get('staffkeys/'+u.uid).catch(()=>null);if(k&&k.code){enterStaff(k.code);return}lsStaffSet(false)}const me=lsGet();if(me){enterPatient(me.id,me.name,me.status);return}go('login');return}
+ if(u.isAnonymous){ME_EMAIL='';if(lsStaff()){const k=await FBX.get('staffkeys/'+u.uid).catch(()=>null);if(k&&k.code){enterStaff(k.code);return}lsStaffSet(false)}const me=lsGet();if(me&&location.hash!=='#staff'){enterPatient(me.id,me.name,me.status);return}entry();return}
  const em=(u.email||'').toLowerCase();ME_EMAIL=em;ME_NAME=u.displayName||em;IS_ADMIN=(CFG.adminEmails||[]).map(x=>x.toLowerCase()).includes(em);
  if(!IS_ADMIN){LOGINMSG='This account has no staff access.';await FBX.signOut();return}
  LOGINMSG='';go('chooseRole')}
@@ -224,12 +235,12 @@ V.visit=()=>{const v=S.p;const pt=pat(v.q.id);const d=v.d;
  return `<div class="titlerow"><div><h1>${esc(pt.name)}</h1><p>ID ${esc(v.q.id)} · ${esc(pt.status)} · arrived ${v.q.time}</p></div><div class="row"><span class="pill">Opening this record is logged (NFR-5)</span><button class="btn small" data-act="toQueue">Back to queue</button></div></div>
 ${allergyBlock(pt)}<div class="grid2"><div><div class="card"><h2>Today's intake</h2><dl class="kv" style="margin-top:10px"><dt>Temperature</dt><dd class="${v.q.temp>=38?'hot':''}">${v.q.temp.toFixed(1)} °C</dd><dt>Height · weight</dt><dd>${v.q.h||'-'} cm · ${v.q.w||'-'} kg</dd><dt>Symptoms</dt><dd>${v.q.sym.map(esc).join(', ')}</dd>${v.q.note?`<dt>Nurse note</dt><dd>${esc(v.q.note)}</dd>`:''}</dl></div>
 <div class="card"><h2>Physician history</h2><ul class="list" style="margin-top:6px">${pt.phys.length?pt.phys.map(h=>`<li><b>${esc(h.date)}</b> · ${esc(h.dx)}<div class="hint">${esc(h.out)} · ${esc(h.by)}</div></li>`).join(''):'<li class="hint">First physician visit.</li>'}</ul><p class="private">Dental and counseling records are not shown to physicians (FR-14).</p></div></div>
-<div><div class="card"><div class="step"><i>1</i><h2>Diagnosis</h2></div>${d.dx?`<div class="row okbox"><b>${esc(d.dx)}</b><span class="spacer"></span><button class="btn small" data-act="dxClear">Change</button></div>`:`<input class="in" id="dxq" placeholder="Start typing, e.g. pharyngitis" value="${esc(d.dxq||'')}" autocomplete="off">${sug.length?`<div class="sugg">${sug.map(x=>`<button data-act="dxPick" data-v="${esc(x[0]+' ('+x[1]+')')}"><span>${esc(x[0])}</span><span class="hint">${x[1]}</span></button>`).join('')}</div>`:''}<p class="hint" style="margin-top:6px">Suggestions come from the coded diagnosis list. The decision stays with the physician.</p>`}</div>
+<div><div class="card"><div class="step"><i>1</i><h2>Diagnosis</h2></div>${d.dx?`<div class="row okbox"><b>${esc(d.dx)}</b><span class="spacer"></span><button class="btn small" data-act="dxClear">Change</button></div>`:`<input class="in" id="dxq" placeholder="Start typing, e.g. pharyngitis" value="${esc(d.dxq||'')}" autocomplete="off">${(sug.length||(d.dxq||'').trim().length>2&&!d.dx)?`<div class="sugg">${sug.map(x=>`<button data-act="dxPick" data-v="${esc(x[0]+' ('+x[1]+')')}"><span>${esc(x[0])}</span><span class="hint">${x[1]}</span></button>`).join('')}${(d.dxq||'').trim().length>2&&!d.dx?`<button data-act="dxPick" data-v="${esc((d.dxq||'').trim())}"><span>Use "${esc((d.dxq||'').trim())}"</span><span class="hint">not in the coded list</span></button>`:''}</div>`:''}<p class="hint" style="margin-top:6px">Suggestions come from the coded diagnosis list. The decision stays with the physician.</p>`}</div>
 <div class="card"><div class="step"><i>2</i><h2>Outcome</h2></div><div class="opts">${[['inhouse','In-house medicine','From the Health Center stock'],['pharmacy','Pharmacy prescription','Patient buys it outside'],['referral','Referral to Fes partner','PDF for the medical office'],['none','No medicine','Advice only']].map(o=>`<button class="opt" data-act="out" data-o="${o[0]}" aria-pressed="${d.out===o[0]}"><b>${o[1]}</b><small>${o[2]}</small></button>`).join('')}</div>
 ${d.out==='inhouse'?`<label class="f" for="med">Medicine</label><select class="in" id="med"><option value="">Choose…</option>${Object.keys(STOCK).map(m=>`<option ${med===m?'selected':''} value="${esc(m)}">${esc(m)}: ${STOCK[m]?STOCK[m]+' in stock':'out of stock'}</option>`).join('')}</select>${outOf?`<div class="warn" style="margin-top:10px">${esc(med)} is out of stock. <button class="btn small" data-act="toPharm" style="margin-left:6px">Switch to a pharmacy prescription</button></div>`:''}<div class="vitals" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><label class="f" for="dose">Dosage</label><input class="in" id="dose" value="${esc(d.dose||'')}" placeholder="1 tablet, 3 times a day"></div><div><label class="f" for="qty">Quantity</label><input class="in" id="qty" inputmode="numeric" value="${esc(d.qty||'')}" placeholder="10"></div></div>${med&&!outOf&&d.qty?`<p class="hint">Stock after this visit: ${STOCK[med]-(+d.qty||0)} (FR-7)</p>`:''}`:''}
 ${d.out==='pharmacy'?`<label class="f" for="pmed">Medicine</label><input class="in" id="pmed" value="${esc(d.pmed||'')}" placeholder="Name and strength"><label class="f" for="pdose">Dosage and duration</label><input class="in" id="pdose" value="${esc(d.pdose||'')}"><p class="hint">The prescription prints for the patient to take to a pharmacy.</p>`:''}
 ${d.out==='referral'?`<div class="${d.refDone?'okbox':'warn'}" style="margin-top:12px">${d.refDone?'Referral PDF ready for the medical office.':'The referral form is not complete yet.'} <button class="btn small" data-act="toReferral" style="margin-left:6px">${d.refDone?'Review form':'Fill the referral form'}</button></div>`:''}</div>
-<div class="actions"><button class="btn" data-act="draft">Save draft</button><button class="btn primary" data-act="complete" ${valid?'':'disabled'}>Complete visit and open next patient</button></div></div></div>`};
+<div class="actions"><span class="hint" style="margin-right:auto;align-self:center">${valid?'Ready to complete.':'To finish: '+[!d.dx&&'pick a diagnosis from the list (tap a suggestion under the box)',!d.out&&'choose an outcome',d.out==='inhouse'&&!med&&'choose the medicine',d.out==='inhouse'&&med&&outOf&&'this medicine is out of stock: choose a pharmacy prescription',d.out==='inhouse'&&med&&!outOf&&!(+d.qty>0&&+d.qty<=STOCK[med])&&'enter a quantity within stock',d.out==='pharmacy'&&!d.pmed&&'enter the prescribed medicine',d.out==='referral'&&!d.refDone&&'complete the referral form'].filter(Boolean).join('; ')+'.'}</span><button class="btn" data-act="draft">Save draft</button><button class="btn primary" data-act="complete" ${valid?'':'disabled'}>Complete visit and open next patient</button></div></div></div>`};
 V.referral=()=>{const v=S.p;const pt=pat(v.q.id);const r=v.d.ref||(v.d.ref={reason:'',sum:'',partner:''});const miss=[!r.reason&&'Reason',!r.sum&&'Clinical summary',!r.partner&&'Partner'].filter(Boolean);
  const line=(k,val)=>`<div class="ln"><b>${k}:</b> ${val?esc(val):'<span class="miss">required</span>'}</div>`;
  return `<div class="titlerow"><div><h1>Referral to the Fes partner</h1><p>${esc(pt.name)} · ID ${esc(v.q.id)}</p></div><button class="btn small" data-act="backVisit">Back to visit</button></div>${allergyBlock(pt)}
@@ -272,7 +283,7 @@ V.home=()=>{const nx=myA()[0];return `<div class="titlerow"><div><h1>Hello, ${es
 V.book=()=>{const b=S.p;const svc=b.svc;const prov=b.prov||'any';
  let list=svc?SLOTS.filter(s=>s.svc===svc&&(prov==='any'||s.prov===prov)):[];
  const provs=svc?[...new Set(SLOTS.filter(s=>s.svc===svc).map(s=>s.prov))]:[];
- const byDay=DAYS.map(d=>[d,list.filter(s=>s.day===d)]).filter(x=>x[1].length);const sel=SLOTS.find(s=>s.k===b.slot);
+ list=list.filter(isFuture);const byDay=[...new Set(list.map(s=>s.day))].sort((a,c)=>dayDate(a)-dayDate(c)).map(d=>[d,list.filter(s=>s.day===d).sort((a,c)=>a.time.localeCompare(c.time))]);const sel=SLOTS.find(s=>s.k===b.slot);
  return `<div class="titlerow"><div><h1>Book an appointment</h1><p>Three steps: service, time, confirm.</p></div></div><div class="card" style="max-width:820px">
 <div class="step"><i>1</i><h2>Service</h2></div><div class="opts">${[['Dentist','Dr. Rachid Saadi, Tuesday and Thursday'],['Counseling','5 counselors, Monday to Friday']].map(o=>`<button class="opt" data-act="bsvc" data-v="${o[0]}" aria-pressed="${svc===o[0]}"><b>${o[0]}</b><small>${o[1]}</small></button>`).join('')}</div>
 ${svc?`<div class="step" style="margin-top:22px"><i>2</i><h2>Time</h2></div><div class="row"><label class="f" for="bprov" style="margin:0">Provider</label><select class="in" id="bprov" style="width:auto;min-height:38px;padding:6px 10px"><option value="any">Any available</option>${provs.map(p=>`<option ${prov===p?'selected':''}>${esc(p)}</option>`).join('')}</select><span class="hint">Earliest first</span></div>
@@ -411,7 +422,8 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
  if(a==='out'&&el.dataset.o){S.p.d.out=el.dataset.o;render();return}
  if(A[a]){const r=A[a](el);if(r&&r.catch)r.catch(()=>{})}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='idq'){e.preventDefault();A.search()}if(e.key==='Enter'&&e.target.id==='suid'&&S.p.kind==='Student'&&!S.p.found){e.preventDefault();A.suFind().catch(()=>{})}});
-const hashIntent=()=>{if(location.hash==='#book'){if(S.u&&S.u.key==='student')go('book');else{S.intent='book';if(!S.u)render()}}};window.addEventListener('hashchange',hashIntent);hashIntent();
+const entry=()=>{const h=location.hash;if(h==='#staff'){go('staff');return}if(h==='#student'){S.intent='book';go('signup',{kind:'Student'});return}if(h==='#faculty'){S.intent='book';go('signup',{kind:'Faculty or staff'});return}go('login')};
+const hashIntent=()=>{const h=location.hash;if(!S.u&&MODE==='live'&&['#staff','#student','#faculty'].includes(h)){entry();return}if(['#student','#faculty'].includes(h)&&S.u&&S.u.key==='student'){go('book');return}if(location.hash==='#book'){if(S.u&&S.u.key==='student')go('book');else{S.intent='book';if(!S.u)render()}}};window.addEventListener('hashchange',hashIntent);hashIntent();
 document.addEventListener('input',e=>{const t=e.target,id=t.id,d=S.p.d;
  const keep=()=>{const pos=t.selectionStart;render();const n=document.getElementById(id);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(_){}}};
  if(S.view==='intake'){const m={vh:'h',vw:'w',vt:'temp',vn:'note',valg:'alg'}[id];if(m){d[m]=t.value;if(id!=='vn')keep()}}

@@ -1,0 +1,73 @@
+rules_version = '2';
+// Access rules for the AUI Health Center app.
+// Add your administrator email(s) in isAdmin(), in lower case, matching adminEmails in public/config.js.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function email() { return request.auth.token.email.lower(); }
+    function isAdmin() { return signedIn() && email() in ['y.elkarafi@aui.ma']; }
+    function staffDoc() { return /databases/$(database)/documents/staff/$(email()); }
+    function isStaff() { return isAdmin() || (signedIn() && exists(staffDoc())); }
+    function role() { return get(staffDoc()).data.role; }
+    function staffName() { return get(staffDoc()).data.name; }
+    function medical() { return isAdmin() || (isStaff() && role() in ['nurse', 'physician', 'director', 'dentist']); }
+    function counseling() { return isAdmin() || (isStaff() && role() in ['counselor', 'headc']); }
+    function claimed(id) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/claims/$(id))
+        && get(/databases/$(database)/documents/claims/$(id)).data.uid == request.auth.uid;
+    }
+
+    // Student list: everyone signed in can check an ID; only administrators change it.
+    match /roster/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    // Staff roles, set by administrators. Each person can read their own entry.
+    match /staff/{e} { allow read: if isAdmin() || (signedIn() && e == email()); allow write: if isAdmin(); }
+
+    // One login per person, one person per university ID.
+    match /accounts/{uid} {
+      allow read: if isStaff() || (signedIn() && uid == request.auth.uid);
+      allow create: if signedIn() && uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+    match /claims/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Shared profile and visits: medical staff, plus each patient for their own record.
+    match /patients/{id} {
+      allow read: if medical() || claimed(id);
+      allow create: if medical() || claimed(id);
+      allow update, delete: if medical();
+    }
+    match /queue/{id} { allow read, write: if medical(); }
+    match /stock/{id} { allow read, write: if medical(); }
+    match /dental/{id} { allow read, write: if medical(); }
+
+    // Counseling: walled off from medical roles. Counselors see only their own cases.
+    match /couns/{id} {
+      allow read: if isAdmin() || (isStaff() && role() == 'headc') || (isStaff() && role() == 'counselor' && resource.data.assigned == staffName());
+      allow write: if counseling();
+    }
+
+    // Booking.
+    match /slots/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update: if isStaff() || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked']));
+      allow delete: if isStaff();
+    }
+    match /appts/{id} {
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isStaff() || (signedIn() && request.resource.data.uid == request.auth.uid && claimed(request.resource.data.pid));
+      allow update: if isStaff();
+      allow delete: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+    match /avail/{id} { allow read: if signedIn(); allow write: if isStaff(); }
+
+    // Record views (NFR-5): staff add entries, only administrators read them, nobody edits them.
+    match /audit/{id} { allow create: if isStaff(); allow read: if isAdmin(); allow update, delete: if false; }
+  }
+}

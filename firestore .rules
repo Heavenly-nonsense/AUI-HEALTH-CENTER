@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.get('email', '').lower() in ['elkarafigod@gmail.com']; }
+    function isStaff() { return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/staffkeys/$(request.auth.uid))); }
+
+    // Staff access: a browser becomes staff only by presenting the staff access code (checked by its hash).
+    match /staffkeys/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.code is string
+        && hashing.sha256(request.resource.data.code).toHexString().lower() == 'a2066350cd781c5fe93eb184f485300bbee9f09ff32ca2811052636cd084b07a';
+    }
+
+    // Student list: anyone using the app can check an ID; only staff change it.
+    match /roster/{id} { allow read: if signedIn(); allow write: if isStaff(); }
+
+    // Booking: QR visitors can see free slots, book one, and see or cancel only their own bookings.
+    match /slots/{id} {
+      allow read, create: if signedIn();
+      allow update: if isStaff() || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked']));
+      allow delete: if isStaff();
+    }
+    match /appts/{id} {
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isStaff() || (signedIn() && request.resource.data.uid == request.auth.uid);
+      allow update: if isStaff();
+      allow delete: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Everything else (patients, queue, stock, counseling, dental, audit): staff only.
+    match /{document=**} { allow read, write: if isStaff(); }
+  }
+}

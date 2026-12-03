@@ -56,7 +56,7 @@ const AV0={dentist:{Tue:['09:00','10:00','11:00'],Thu:['09:00','10:00','11:00']}
 /* ---------- persistence and sign-in: Firebase when configured, in-page demo otherwise ---------- */
 const CFG=window.HC_CONFIG||{};const LIVE=!!(CFG.firebase&&CFG.firebase.apiKey);
 let MODE=LIVE?'loading':'local',FBX=null,LOADNOTE='';
-let ME_UID=null,ME_EMAIL='',ME_NAME='',IS_ADMIN=false,MY_PID=null,LOGINMSG='',BUSY=false;
+let STAFF_CODE=null;let ME_UID=null,ME_EMAIL='',ME_NAME='',IS_ADMIN=false,MY_PID=null,LOGINMSG='',BUSY=false;
 const AVL={};let STAFF=[];
 const clone=o=>JSON.parse(JSON.stringify(o));
 const slug=x=>x.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
@@ -66,7 +66,7 @@ const pat=id=>P[id]||{name:'Unknown patient',status:'',allergies:[],phys:[],dent
 const normP=d=>({name:d.name,status:d.status,allergies:Array.isArray(d.allergies)?d.allergies:null,phys:d.phys||[],dental:d.dental||[]});
 const fail=e=>{toast(e&&e.code==='permission-denied'?'Not saved: your account does not have access to this.':e==='taken'?'That slot was just taken. Pick another time.':'Could not save. Check your connection and try again.');throw e};
 const store={
- async register(id,rec){if(!FBX){P[id]=rec;return}await FBX.set('patients/'+id,rec).catch(fail)},
+ async register(id,rec){if(!FBX){P[id]=rec;return}await FBX.set('patients/'+id,rec).catch(fail);if(rec.status==='Student')await FBX.set('roster/'+id,{name:rec.name,status:'Student'}).catch(()=>{})},
  async addIntake(q){if(!FBX){QUEUE.push({...q,k:'q'+Date.now()});intakesToday++;return}const{id,...rest}=q;await FBX.add('queue',{...rest,pid:id,seq:Date.now(),status:'waiting'}).catch(fail)},
  async completeVisit(q,entry,med,qty){const pt=pat(q.id);
   if(!FBX){pt.phys.unshift(entry);if(med)STOCK[med]-=qty;QUEUE=QUEUE.filter(x=>x.k!==q.k);return}
@@ -117,13 +117,25 @@ const first=n=>String(n||'').split(' ')[0];
 const withAdmin=tabs=>IS_ADMIN?[...tabs,['admin','Admin']]:tabs;
 const lsGet=()=>{try{const v=JSON.parse(localStorage.getItem('hc_me')||'null');return v&&v.id?v:null}catch(e){return null}};
 const lsSet=v=>{try{if(v)localStorage.setItem('hc_me',JSON.stringify(v));else localStorage.removeItem('hc_me')}catch(e){}};
+const lsStaff=()=>{try{return localStorage.getItem('hc_staff')==='1'}catch(e){return false}};
+const lsStaffSet=v=>{try{if(v)localStorage.setItem('hc_staff','1');else localStorage.removeItem('hc_staff')}catch(e){}};
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const hexs=u=>[...u].map(x=>x.toString(16).padStart(2,'0')).join('');
+const normCode=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+async function pbk(pass,salt,it,bits){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64(salt),iterations:it},k,bits))}
+async function gcmOpen(kb,iv,ct){const k=await crypto.subtle.importKey('raw',kb,'AES-GCM',false,['decrypt']);return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(iv)},k,b64(ct))))}
+async function rosterFind(id){const R=window.HC_R;if(R&&window.crypto&&crypto.subtle){try{const d=await pbk(id,R.s,R.i,384);const e=R.e[hexs(d.slice(0,16))];if(e)return await gcmOpen(d.slice(16),e[0],e[1])}catch(x){}}
+ return FBX?await FBX.get('roster/'+id).catch(()=>null):null}
+async function openBundle(code){const B=window.HC_R&&window.HC_R.b;if(!B)return null;try{return await gcmOpen(await pbk(code,B.s,B.i,256),B.v,B.c)}catch(e){return null}}
+async function ensureSeed(force){if(!FBX||!STAFF_CODE)return;try{if(!force){const has=await FBX.get('patients/98765');if(has)return}const d=await openBundle(STAFF_CODE);if(d)await loadSeed(d)}catch(e){}}
+const enterStaff=code=>{STAFF_CODE=code;IS_ADMIN=true;ME_NAME='Health Center staff';ME_EMAIL='';LOGINMSG='';go('chooseRole');ensureSeed()};
 const patientUser=(pid,name,status)=>({name,role:status||'Student',email:'',id:pid,key:'student',home:'home',tabs:USERS.student.tabs,note:'',real:true,anon:true});
 const enterPatient=(pid,name,status)=>{MY_PID=pid;lsSet({id:pid,name,status});S.u=patientUser(pid,name,status);S.av=null;watchFor('student');const to=S.intent==='book'?'book':'home';S.intent=null;go(to)};
 async function onSignedIn(u){
  unsubAll();Object.keys(P).forEach(k=>delete P[k]);APPTS=[];IS_ADMIN=false;S.u=null;
  if(!u){FBX.signInAnon().catch(()=>{LOGINMSG='The booking service could not be reached. Check your connection and reload.';MODE='local';render()});return}
  ME_UID=u.uid;MODE='live';
- if(u.isAnonymous){ME_EMAIL='';const me=lsGet();if(me){enterPatient(me.id,me.name,me.status);return}go('login');return}
+ if(u.isAnonymous){ME_EMAIL='';if(lsStaff()){const k=await FBX.get('staffkeys/'+u.uid).catch(()=>null);if(k&&k.code){enterStaff(k.code);return}lsStaffSet(false)}const me=lsGet();if(me){enterPatient(me.id,me.name,me.status);return}go('login');return}
  const em=(u.email||'').toLowerCase();ME_EMAIL=em;ME_NAME=u.displayName||em;IS_ADMIN=(CFG.adminEmails||[]).map(x=>x.toLowerCase()).includes(em);
  if(!IS_ADMIN){LOGINMSG='This account has no staff access.';await FBX.signOut();return}
  LOGINMSG='';go('chooseRole')}
@@ -158,22 +170,26 @@ V.signup=()=>{const p=S.p;const k=p.kind||'Student';const e=p.err;
 ${k==='Student'?(p.found?`<div class="okbox" style="margin-top:14px"><b style="font-size:17px">${esc(p.found.name)}</b><div class="hint">Student · ID ${esc(p.found.id)}</div></div><div class="actions"><button class="btn" data-act="suReset">Not me</button><button class="btn primary" data-act="suCreate">Yes, continue</button></div>`:`<div class="actions"><button class="btn" data-act="toLanding">Back</button><button class="btn primary" data-act="suFind">Continue</button></div>`)
 :`<label class="f" for="suname">Full name</label><input class="in" id="suname" value="${esc(p.name||'')}"><label class="f" for="sustat">Status</label><select class="in" id="sustat">${['Faculty','Staff'].map(x=>`<option ${p.stat===x?'selected':''}>${x}</option>`).join('')}</select><div class="actions"><button class="btn" data-act="toLanding">Back</button><button class="btn primary" data-act="suFac">Continue</button></div>`}
 ${e?`<p class="err" style="margin-top:10px">${esc(e)}</p>`:''}<p class="private">Students are checked against the AUI student list. You can only see and cancel the bookings made from this phone.</p></div></div>`};
+V.staff=()=>`<div class="wrap" style="max-width:560px;padding-block:60px"><div class="card"><h2 style="font-size:24px">Staff access</h2><p class="hint" style="margin:6px 0 14px">Nurse, physician, head physician, counselor, head counselor and dentist views. Enter the staff access code.</p>
+<label class="f" for="scode">Staff access code</label><input class="in" id="scode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" style="font-size:20px;letter-spacing:.08em">
+<div class="actions"><button class="btn" data-act="toLanding">Back</button><button class="btn primary" data-act="staffGo" ${BUSY?'disabled':''}>${BUSY?'Checking…':'Open staff views'}</button></div>
+${S.p.err?`<p class="err" style="margin-top:10px">${esc(S.p.err)}</p>`:''}<p class="private">This browser stays signed in to staff access until you choose Sign out.</p></div></div>`;
 V.qr=()=>`<div class="titlerow"><div><h1>Booking QR code</h1><p>Print it for the front desk, residences and notice boards.</p></div></div>
 <div class="card poster"><div style="display:flex;justify-content:center">${qrSvg()}</div><div><h2 style="font-size:28px">Book the dentist or counseling from your phone</h2>
 <ol style="font-size:16px;line-height:1.7;padding-left:20px;margin:14px 0"><li>Scan the code with your phone camera.</li><li>Choose Student or Faculty and type your university ID. No sign-in needed.</li><li>Pick dentist or counseling, take the earliest time, confirm.</li></ol>
 <p class="hint">Physician visits stay walk-in: no booking needed. Faculty and staff can book too.</p><div class="actions" style="justify-content:flex-start"><button class="btn primary" data-act="dlPoster">Download poster (PNG)</button></div><p class="private">The code opens ${esc(QRURL())}</p></div></div>`;
-V.chooseRole=()=>`<div class="wrap" style="max-width:760px;padding-block:48px"><div class="card"><h2 style="font-size:24px">Signed in as ${esc(ME_NAME)}</h2><p class="hint" style="margin:6px 0 14px">${esc(ME_EMAIL)} · administrator. Open a view:</p>
+V.chooseRole=()=>`<div class="wrap" style="max-width:760px;padding-block:48px"><div class="card"><h2 style="font-size:24px">Staff views</h2><p class="hint" style="margin:6px 0 14px">${ME_EMAIL?esc(ME_EMAIL)+' · ':''}Full access. Open a view; use Switch view at the top to change.</p>
 <div class="roles">${['nurse','physician','director','counselor','headc','dentist'].map(k=>`<button data-act="asRole" data-r="${k}"><b>${esc(USERS[k].role)}</b><small>${esc(USERS[k].note)}</small></button>`).join('')}<button data-act="asRole" data-r="student"><b>Patient portal</b><small>Demo patient, as a student sees it</small></button><button data-act="asRole" data-r="admin"><b>Admin</b><small>Starting data and booking QR code</small></button></div>
 <div class="actions"><button class="btn" data-act="out">Sign out</button></div></div></div>`;
 V.admin=()=>`<div class="titlerow"><div><h1>Administration</h1><p>Only you can open this page and the staff views.</p></div></div>
-<div style="max-width:720px"><div class="card"><h2>Starting data</h2><p class="hint" style="margin:6px 0 12px">Choose the starting data file (hc-starting-data.json). It loads the student list, demo patients, medicine stock, appointment slots and counseling cases. Run it once, after the first deployment. Running it again restores the demo slots, queue and cases, and never overwrites a patient record.</p><button class="btn primary" data-act="loadSeed" ${BUSY?'disabled':''}>${BUSY?'Loading…':'Choose file and load'}</button><p class="private">${Object.keys(P).length} patient records loaded.</p></div>
+<div style="max-width:720px"><div class="card"><h2>Demo data</h2><p class="hint" style="margin:6px 0 12px">The student list, demo patients, medicine stock, appointment slots and counseling cases load automatically the first time staff access is opened. Restore puts back the demo slots, queue and cases. It never overwrites a patient record.</p><button class="btn primary" data-act="loadSeed" ${BUSY?'disabled':''}>${BUSY?'Loading…':'Restore demo data'}</button><p class="private">${Object.keys(P).length} patient records loaded.</p></div>
 </div>`;
 V.pickRole=()=>`<div class="wrap" style="max-width:620px;padding-block:60px"><div class="card"><h2>Which demo account?</h2><p class="hint">In the live system the role comes from the AUI account. For the prototype, pick one.</p><div class="roles">${Object.entries(USERS).map(([k,u])=>`<button data-act="pick" data-r="${k}"><b>${esc(u.role)}</b><small>${esc(u.name)}</small></button>`).join('')}</div><div class="actions"><button class="btn" data-act="out">Back</button></div></div></div>`;
 
 /* nurse */
 V.lookup=()=>{const q=S.p.q||'';const r=S.p.res;let res='';
  if(r==='found'){const pt=pat(q);res=`<div class="card"><div class="row"><div class="avatar" style="background:var(--tint)">${initials(pt.name)}</div><div><h2>${esc(pt.name)}</h2><div class="hint">ID ${esc(q)} · ${esc(pt.status)}</div></div></div><div style="margin-top:14px">${allergyBlock(pt)}</div><dl class="kv"><dt>Last physician visit</dt><dd>${pt.phys[0]?esc(pt.phys[0].date+' · '+pt.phys[0].dx):'None yet'}</dd></dl><div class="actions"><button class="btn primary" data-act="startIntake">Start intake</button></div></div>`}
- else if(r==='none'){res=`<div class="card" style="border:2px solid var(--amber)"><h2>No patient with ID ${esc(q)}</h2><p class="hint">First visit? Register the patient now; the ID you typed is already filled in.</p><div class="actions" style="justify-content:flex-start"><button class="btn primary" data-act="toRegister">Register this patient</button><button class="btn" data-act="clearId">Retype the ID</button></div></div>`}
+ else if(r==='none'){res=`<div class="card" style="border:2px solid var(--amber)"><h2>No patient with ID ${esc(q)}</h2><p class="hint">First visit? Register the patient now; the ID you typed is already filled in. A new student can then also book the dentist or counseling with the QR code.</p><div class="actions" style="justify-content:flex-start"><button class="btn primary" data-act="toRegister">Register this patient</button><button class="btn" data-act="clearId">Retype the ID</button></div></div>`}
  else res=`<div class="card empty"><b>Type a university ID</b>Name, status and allergies appear in under 2 seconds.<p class="hint" style="margin-top:10px">Try a student ID from the class list, 98765 (demo patient) or 12345 (new patient)</p></div>`;
  return `<div class="titlerow"><div><h1>Patient look-up</h1><p>${TODAY} · front-desk tablet</p></div><div class="row"><span class="pill green">${intakesToday} intakes today</span><span class="pill">${QUEUE.length} waiting for the physician</span></div></div>
 <div class="grid2"><div class="card"><label class="f" for="idq">University ID</label><input class="in" id="idq" inputmode="numeric" autocomplete="off" value="${esc(q)}" placeholder="e.g. 98765" style="font-size:24px;letter-spacing:.06em">
@@ -310,12 +326,17 @@ const render=()=>{const app=$('#app');document.body.classList.toggle('patient',S
 const logView=pid=>{if(FBX)FBX.add('audit',{by:ME_EMAIL,pid,what:'visit opened',at:Date.now()}).catch(()=>{})};
 const nextVisit=()=>{if(!QUEUE.length){go('queue');return}logView(QUEUE[0].id);go('visit',{q:QUEUE[0],d:{}})};
 const A={
- staffLogin:()=>{LOGINMSG='';FBX.signInGoogle().catch(e=>{if(e&&e.code!=='auth/popup-closed-by-user'){LOGINMSG='Staff sign-in did not complete ('+((e&&e.code)||'error')+').';render()}})},
+ staffLogin:()=>{LOGINMSG='';go('staff')},
+ staffGo:async()=>{const c=normCode(($('#scode')||{}).value);if(c.length<8){go('staff',{err:'Enter the staff access code.'});return}
+  if(!ME_UID){go('staff',{err:'Still connecting. Try again in a moment.'});return}
+  BUSY=true;render();try{await FBX.set('staffkeys/'+ME_UID,{code:c,at:Date.now()})}catch(e){BUSY=false;go('staff',{err:e&&e.code==='permission-denied'?'That code is not right.':'Could not reach the service. Check your connection and try again.'});return}
+  BUSY=false;lsStaffSet(true);enterStaff(c)},
+ staffGoogle:()=>{LOGINMSG='';FBX.signInGoogle().catch(e=>{if(e&&e.code!=='auth/popup-closed-by-user'){LOGINMSG='Staff sign-in did not complete ('+((e&&e.code)||'error')+').';render()}})},
  who:e=>go('signup',{kind:e.dataset.v}),
  toLanding:()=>go('login'),
  forget:()=>{lsSet(null);unsubAll();APPTS=[];S.u=null;MY_PID=null;go('login')},
  pick:e=>{const k=e.dataset.r;S.u={...USERS[k],key:k};S.av=null;go(S.u.home);toast('Signed in as '+S.u.name)},
- out:()=>{if(FBX&&IS_ADMIN){FBX.signOut();return}if(FBX){A.forget();return}S.u=null;go('login')},
+ out:async()=>{if(FBX&&IS_ADMIN){if(STAFF_CODE){await FBX.del('staffkeys/'+ME_UID).catch(()=>{});lsStaffSet(false);STAFF_CODE=null}FBX.signOut();return}if(FBX){A.forget();return}S.u=null;go('login')},
  switchView:()=>{unsubAll();S.u=null;go('chooseRole')},
  asRole:e=>{const r=e.dataset.r;
   if(r==='admin'){S.u={name:ME_NAME,role:'Administrator',email:ME_EMAIL,key:'admin',home:'admin',tabs:[['admin','Admin'],['qr','Booking QR']],real:true};watchFor('admin');go('admin');return}
@@ -323,14 +344,14 @@ const A={
  suKind:e=>go('signup',{kind:e.dataset.v,id:($('#suid')||{}).value||''}),
  suReset:()=>go('signup',{kind:'Student'}),
  suFind:async()=>{const id=$('#suid').value.trim();if(!/^\d{4,8}$/.test(id)){go('signup',{kind:'Student',id,err:'Enter your university ID (numbers only).'});return}
-  const r=await FBX.get('roster/'+id).catch(fail);if(!r){go('signup',{kind:'Student',id,err:'This ID is not on the student list. Faculty and staff: choose "Faculty or staff".'});return}
+  const r=await rosterFind(id);if(!r){go('signup',{kind:'Student',id,err:'This ID is not on the student list. Faculty and staff: choose "Faculty or staff".'});return}
   go('signup',{kind:'Student',id,found:{id,name:r.name}})},
  suCreate:()=>{const f=S.p.found;enterPatient(f.id,f.name,'Student')},
  suFac:async()=>{const id=$('#suid').value.trim(),name=$('#suname').value.trim(),stat=$('#sustat').value;const back=err=>go('signup',{kind:'Faculty or staff',id,name,stat,err});
   if(!/^\d{4,8}$/.test(id))return back('Enter your university ID (numbers only).');if(name.split(' ').filter(Boolean).length<2)return back('Enter your first and last name.');
-  const r=await FBX.get('roster/'+id).catch(fail);if(r)return back('This ID is on the student list: choose "Student".');
+  const r=await rosterFind(id);if(r)return back('This ID is on the student list: choose "Student".');
   enterPatient(id,name,stat)},
- loadSeed:()=>loadSeed(),
+ loadSeed:()=>STAFF_CODE?ensureSeed(true):loadSeed(),
  addStaff:async()=>{const em=$('#stEmail').value.trim().toLowerCase(),nm=$('#stName').value.trim(),role=$('#stRole').value;if(!/^[^@\s]+@[^@\s]+$/.test(em)||!nm){toast('Enter an email and a name.');return}
   await FBX.set('staff/'+em,{role,name:nm}).catch(fail);toast(`${nm} can now sign in as ${USERS[role].role}`);$('#stEmail').value='';$('#stName').value=''},
  delStaff:async e=>{await FBX.del('staff/'+e.dataset.e).catch(fail);toast('Staff access removed')},
